@@ -49,6 +49,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends binutils xxd &&
 	${QUARTUS_DIR}/quartus/linux64/libsynth_vrfx2.so
 
 ######################################################
+# Stage 1b: build exomizer (packs the firmware's embedded FPGA core and boot ROM)
+# Bitbucket no longer serves the release zips, so build from the 3.1.2 tag,
+# pinned to its commit.
+
+FROM --platform=linux/amd64 ubuntu:22.04 AS exomizer
+
+ARG EXOMIZER_COMMIT=df77c879ce2addc027043e5e80e3992a2ec99eb9
+
+RUN apt-get update && \
+	apt-get install -y --no-install-recommends ca-certificates git make gcc libc6-dev && \
+	rm -rf /var/lib/apt/lists/*
+RUN git init -q /exomizer && cd /exomizer && \
+	git fetch -q --depth 1 https://bitbucket.org/magli143/exomizer.git ${EXOMIZER_COMMIT} && \
+	git checkout -q FETCH_HEAD && \
+	make -C src exomizer && \
+	install -m 755 src/exomizer /usr/local/bin/exomizer
+
+######################################################
 # Stage 2: build environment
 
 FROM --platform=linux/amd64 ubuntu:22.04 AS build
@@ -65,6 +83,7 @@ RUN apt-get update && \
 	rm -rf /var/lib/apt/lists/*
 
 COPY --from=quartus ${QUARTUS_DIR} ${QUARTUS_DIR}
+COPY --from=exomizer /usr/local/bin/exomizer /usr/local/bin/exomizer
 ENV QUARTUS_ROOTDIR=${QUARTUS_DIR}/quartus
 ENV PATH=${QUARTUS_DIR}/quartus/bin:${PATH}
 
@@ -90,7 +109,11 @@ RUN make -C verilog/sd2snes_mini mk3
 RUN make -C verilog/sd2snes_base mk3
 
 # firmware images:
-RUN make -C src CONFIG=config-mk3
+# Ubuntu 22.04's arm-none-eabi-gcc 10.3 reports false-positive maybe-uninitialized
+# warnings that newer GCCs don't, and the firmware builds with -Werror; keep them
+# as warnings. (CSTANDARD is appended to CFLAGS by src/Makefile.)
+ARG FW_MAKEFLAGS="CSTANDARD=-std=gnu99 -Wno-error=maybe-uninitialized"
+RUN make -C src CONFIG=config-mk3 "${FW_MAKEFLAGS}"
 # -> src/obj-mk3/firmware.im3
-RUN make -C src CONFIG=config-mk3-stm32
+RUN make -C src CONFIG=config-mk3-stm32 "${FW_MAKEFLAGS}"
 # -> src/obj-mk3-stm32/firmware.stm
