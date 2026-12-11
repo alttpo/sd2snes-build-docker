@@ -1,1 +1,5 @@
 firmware.im3
+firmware.stm
+fpga_*.bi3
+qinst-lite-linux-*.run
+sd2snes/

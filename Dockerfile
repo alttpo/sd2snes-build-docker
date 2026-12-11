@@ -1,52 +1,96 @@
-# use a recent ARM compiler
-FROM stronglytyped/arm-none-eabi-gcc:latest AS install
+# Builds the sd2snes mk3 FPGA images (Cyclone IV E, via Quartus Prime Lite 24.1std)
+# and the mk3 firmware images for both the LPC1756 (config-mk3) and STM32F401
+# (config-mk3-stm32) MCU variants.
+#
+# Quartus only exists for x86_64 Linux, so the whole build runs as linux/amd64.
+# On Apple Silicon, make sure the container VM uses Rosetta (see README.md).
 
-WORKDIR /work/quartus
-RUN wget https://download.altera.com/akdlm/software/acdsinst/20.1std.1/720/ib_tar/Quartus-lite-20.1.1.720-linux.tar
-RUN tar xf Quartus-lite-20.1.1.720-linux.tar && \
-	./setup.sh --mode unattended --accept_eula 1 --installdir /opt/intelFPGA_lite/20.1 --disable-components quartus_help,modelsim_ase,modelsim_ae,cyclone10lp,cyclonev,max,max10,arria_lite && \
-	rm -fr *
+ARG QUARTUS_VERSION=24.1std
+ARG QUARTUS_BUILD=1077
+ARG QUARTUS_DIR=/opt/altera_lite/${QUARTUS_VERSION}
 
 ######################################################
+# Stage 1: install Quartus Prime Lite
 
-FROM stronglytyped/arm-none-eabi-gcc:latest
+FROM --platform=linux/amd64 ubuntu:22.04 AS quartus
 
-COPY --from=install /opt /opt
+ARG QUARTUS_VERSION
+ARG QUARTUS_BUILD
+ARG QUARTUS_DIR
 
-# available components: discover with `./setup.sh --help`
-# quartus quartus_help devinfo arria_lite cyclone cyclone10lp cyclonev max max10 quartus_update modelsim_ase modelsim_ae
+ENV DEBIAN_FRONTEND=noninteractive LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+RUN apt-get update && \
+	apt-get install -y --no-install-recommends ca-certificates locales libglib2.0-0 libfontconfig1 && \
+	locale-gen en_US.UTF-8 && \
+	rm -rf /var/lib/apt/lists/*
 
-# install necessary build tools:
-WORKDIR /work
-RUN apt update && apt install -y gawk unzip curl libglib2.0-0 libtcmalloc-minimal4
-RUN curl https://getmic.ro | bash ; cp micro /usr/local/bin/
+# Altera's CDN refuses non-browser downloads, so the installer must be downloaded
+# manually with a browser into this directory first:
+# https://download.altera.com/akdlm/software/acdsinst/24.1std/1077/qinst/qinst-lite-linux-24.1std-1077.run
+COPY qinst-lite-linux-${QUARTUS_VERSION}-${QUARTUS_BUILD}.run /tmp/qinst.run
 
-# LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libtcmalloc_minimal.so.4 LD_LIBRARY_PATH=/opt/intelFPGA_lite/20.1/quartus/linux64
-RUN mv /opt/intelFPGA_lite/20.1/quartus/linux64/libboost_system.so /opt/intelFPGA_lite/20.1/quartus/linux64/libboost_system.so.disabled ; \
-	mv /opt/intelFPGA_lite/20.1/quartus/linux64/libccl_curl_drl.so /opt/intelFPGA_lite/20.1/quartus/linux64/libccl_curl_drl.so.disabled ; \
-	mv /opt/intelFPGA_lite/20.1/quartus/linux64/libstdc++.so.6 /opt/intelFPGA_lite/20.1/quartus/linux64/libstdc++.so.6.disabled ; \
-	mv /opt/intelFPGA_lite/20.1/quartus/linux64/libstdc++.so /opt/intelFPGA_lite/20.1/quartus/linux64/libstdc++.so.disabled
+# extract the installer, then let qinst download and install only what is needed:
+# the Quartus core plus Cyclone IV device support (sd2snes mk3 uses an EP4CE).
+RUN sh /tmp/qinst.run --target /tmp/qinst --noexec && \
+	/tmp/qinst/qinst.sh --cli --accept-eula \
+		--download-dir /tmp/qdl \
+		--install-dir ${QUARTUS_DIR} \
+		--components quartus,cyclone \
+		--delete-downloads && \
+	rm -rf /tmp/qinst /tmp/qdl /tmp/qinst.run && \
+	rm -rf ${QUARTUS_DIR}/nios2eds ${QUARTUS_DIR}/niosv && \
+	test -x ${QUARTUS_DIR}/quartus/bin/quartus_map
 
-# clone develop from sd2snes firmware repo:
-#RUN git clone --depth 1 https://github.com/mrehkopf/sd2snes.git
-ADD ./sd2snes /work/sd2snes
+# make Quartus runnable under Rosetta 2 (Apple Silicon); no-op in effect on real x86_64:
+COPY scripts/patch-ffreep.sh /usr/local/bin/patch-ffreep.sh
+RUN apt-get update && apt-get install -y --no-install-recommends binutils xxd && \
+	patch-ffreep.sh \
+	${QUARTUS_DIR}/quartus/linux64/libccl_sqlite3.so \
+	${QUARTUS_DIR}/quartus/linux64/libsynth_vrfx2.so
+
+######################################################
+# Stage 2: build environment
+
+FROM --platform=linux/amd64 ubuntu:22.04 AS build
+
+ARG QUARTUS_DIR
+
+ENV DEBIAN_FRONTEND=noninteractive LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+RUN apt-get update && \
+	apt-get install -y --no-install-recommends \
+		ca-certificates locales git make gcc libc6-dev gawk unzip \
+		gcc-arm-none-eabi libnewlib-arm-none-eabi \
+		libglib2.0-0 libfontconfig1 libtcmalloc-minimal4 && \
+	locale-gen en_US.UTF-8 && \
+	rm -rf /var/lib/apt/lists/*
+
+COPY --from=quartus ${QUARTUS_DIR} ${QUARTUS_DIR}
+ENV QUARTUS_ROOTDIR=${QUARTUS_DIR}/quartus
+ENV PATH=${QUARTUS_DIR}/quartus/bin:${PATH}
 
 WORKDIR /work/sd2snes
 
-# override verilog/settings.mk with linux-specific Quartus 20.1 paths and env var overrides:
-ADD ./verilog-settings.mk verilog/settings.mk
+######################################################
+# Stage 3: build sd2snes
 
-# these are required build steps for utilities:
-RUN cd ./utils && make
-RUN cd ./src/utils && make
+FROM build
 
-# build the fpga_base.bi3 file:
-RUN cd ./verilog/sd2snes_base && make mk3
-# output is /work/sd2snes/verilog/sd2snes_base/fpga_base.bi3
-RUN cd ./verilog/sd2snes_mini && make mk3
-# output is /work/sd2snes/verilog/sd2snes_mini/fpga_mini.bi3
+# local working copy of https://github.com/mrehkopf/sd2snes (build.sh clones it)
+COPY ./sd2snes /work/sd2snes
 
-# PATCH to add a missing #include which otherwise breaks compilation
-RUN sed -i '27 i #include <ctype.h>' ./src/sgb.c
-RUN cd ./src && make CONFIG=config-mk3
-# output is /work/sd2snes/src/firmware.im3
+# override verilog/settings.mk with Linux-specific Quartus paths:
+COPY ./verilog-settings.mk verilog/settings.mk
+
+# host utilities required by the FPGA and firmware builds:
+RUN make -C utils && make -C src/utils
+
+# FPGA images (mk3 = Intel/Altera Cyclone IV E):
+# fpga_mini.bi3 is embedded in the firmware; fpga_base.bi3 goes on the SD card.
+RUN make -C verilog/sd2snes_mini mk3
+RUN make -C verilog/sd2snes_base mk3
+
+# firmware images:
+RUN make -C src CONFIG=config-mk3
+# -> src/obj-mk3/firmware.im3
+RUN make -C src CONFIG=config-mk3-stm32
+# -> src/obj-mk3-stm32/firmware.stm

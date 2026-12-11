@@ -1,8 +1,13 @@
 HOST = LINUX
-#XILINX_HOME = /opt/Xilinx/14.7/ISE_DS
-#XILINX_BIN = $(XILINX_HOME)/ISE/bin/lin64
-#XILINX_PATHS = ISE/bin/lin64 ISE/lib/lin64 PlanAhead/bin EDK/bin/lib64 EDK/lib/lin64
-INTEL_BIN = LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libtcmalloc_minimal.so.4 LD_LIBRARY_PATH=/opt/intelFPGA_lite/20.1/quartus/linux64 /opt/intelFPGA_lite/20.1/quartus/linux64
+
+# Quartus Prime Lite 24.1std as installed by the Dockerfile.
+# The bin/ wrapper scripts set up the library environment for the tools.
+INTEL_BIN = /opt/altera_lite/24.1std/quartus/bin
+
+# Xilinx ISE (mk2 only) is not installed in the container.
+XILINX_HOME = /opt/Xilinx/14.7/ISE_DS
+XILINX_BIN = $(XILINX_HOME)/ISE/bin/lin64
+XILINX_PATHS = ISE/bin/lin64 ISE/lib/lin64 PlanAhead/bin EDK/bin/lin64 EDK/lib/lin64
 
 # specify number of concurrent SmartXPlorer runs
 XPLORER_CPUS = 8

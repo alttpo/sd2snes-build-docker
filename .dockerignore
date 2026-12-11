@@ -1,0 +1,11 @@
+.git
+demo.jpg
+*.bi3
+*.im3
+*.stm
+sd2snes/.git
+sd2snes/.idea
+sd2snes/**/obj-*
+sd2snes/**/db
+sd2snes/**/incremental_db
+sd2snes/**/output_files
