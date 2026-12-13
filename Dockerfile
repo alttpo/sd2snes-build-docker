@@ -94,19 +94,28 @@ WORKDIR /work/sd2snes
 
 FROM build
 
-# local working copy of https://github.com/mrehkopf/sd2snes (build.sh clones it)
-COPY ./sd2snes /work/sd2snes
+# local working copy of https://github.com/mrehkopf/sd2snes (build.sh clones it).
+# The verilog and firmware sources are copied in separately so that the slow FPGA
+# builds stay cached when only the firmware changes.
+
+# --- FPGA ---
+COPY ./sd2snes/verilog /work/sd2snes/verilog
 
 # override verilog/settings.mk with Linux-specific Quartus paths:
 COPY ./verilog-settings.mk verilog/settings.mk
-
-# host utilities required by the FPGA and firmware builds:
-RUN make -C utils && make -C src/utils
 
 # FPGA images (mk3 = Intel/Altera Cyclone IV E):
 # fpga_mini.bi3 is embedded in the firmware; fpga_base.bi3 goes on the SD card.
 RUN make -C verilog/sd2snes_mini mk3
 RUN make -C verilog/sd2snes_base mk3
+
+# --- firmware ---
+# host utilities required by the firmware build (bin2c etc.):
+COPY ./sd2snes/utils /work/sd2snes/utils
+RUN make -C utils
+
+COPY ./sd2snes/src /work/sd2snes/src
+RUN make -C src/utils
 
 # firmware images:
 # Ubuntu 22.04's arm-none-eabi-gcc 10.3 reports false-positive maybe-uninitialized
