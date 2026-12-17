@@ -35,7 +35,7 @@ fi
 
 # build the image which compiles the sd2snes FPGA cores and firmware:
 echo "Building image which compiles the sd2snes FPGA and firmware (using $CLI)"
-$CLI build --platform linux/amd64 -t sd2snes-fpga .
+$CLI build --platform linux/amd64 --build-arg FW_VERSION="${FW_VERSION}" -t sd2snes-fpga .
 
 # create the container from the image to extract the build results:
 echo Extracting build outputs

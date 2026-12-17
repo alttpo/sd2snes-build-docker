@@ -122,7 +122,9 @@ RUN make -C src/utils
 # warnings that newer GCCs don't, and the firmware builds with -Werror; keep them
 # as warnings. (CSTANDARD is appended to CFLAGS by src/Makefile.)
 ARG FW_MAKEFLAGS="CSTANDARD=-std=gnu99 -Wno-error=maybe-uninitialized"
-RUN make -C src CONFIG=config-mk3 "${FW_MAKEFLAGS}"
+# firmware version string (shown as "v<FW_VERSION>"); empty = RELEASE_VERSION from src/VERSION:
+ARG FW_VERSION=
+RUN make -C src CONFIG=config-mk3 "${FW_MAKEFLAGS}" VERSION="${FW_VERSION}"
 # -> src/obj-mk3/firmware.im3
-RUN make -C src CONFIG=config-mk3-stm32 "${FW_MAKEFLAGS}"
+RUN make -C src CONFIG=config-mk3-stm32 "${FW_MAKEFLAGS}" VERSION="${FW_VERSION}"
 # -> src/obj-mk3-stm32/firmware.stm
